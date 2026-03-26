@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Event QR Scanner</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f0f0f; color: #fff;
+      min-height: 100vh; display: flex; flex-direction: column;
+    }
+    #login-screen {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; min-height: 100vh; padding: 24px;
+    }
+    #login-screen h1 { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+    #login-screen p  { color: #666; margin-bottom: 28px; font-size: 14px; }
+    .form-group { width: 100%; max-width: 360px; margin-bottom: 14px; }
+    .form-group label { display: block; font-size: 12px; color: #888; margin-bottom: 5px; }
+    .form-group input {
+      width: 100%; padding: 12px 14px; background: #1e1e1e;
+      border: 1px solid #2a2a2a; border-radius: 10px;
+      color: #fff; font-size: 15px; outline: none;
+    }
+    .form-group input:focus { border-color: #444; }
+    .btn-login {
+      width: 100%; max-width: 360px; padding: 13px;
+      background: #2563eb; border: none; border-radius: 10px;
+      color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; margin-top: 6px;
+    }
+    #login-error { color: #f87171; margin-top: 12px; font-size: 13px; text-align: center; }
+    #scanner-screen { display: none; flex-direction: column; height: 100vh; }
+    #top-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px; background: #111; flex-shrink: 0;
+    }
+    #event-name { font-size: 14px; font-weight: 600; }
+    #scan-count { font-size: 12px; color: #666; margin-top: 2px; }
+    #status-dot { width: 10px; height: 10px; background: #22c55e; border-radius: 50%; }
+    #camera-wrap {
+      position: relative; flex: 1; background: #000; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    #video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    #aim {
+      position: absolute; width: 200px; height: 200px;
+      border: 1.5px solid rgba(255,255,255,0.25);
+      border-radius: 12px; pointer-events: none;
+    }
+    #aim .c { position: absolute; width: 22px; height: 22px; border-color: #fff; border-style: solid; }
+    #aim .c.tl { top:-2px; left:-2px;  border-width: 3px 0 0 3px; border-radius: 4px 0 0 0; }
+    #aim .c.tr { top:-2px; right:-2px; border-width: 3px 3px 0 0; border-radius: 0 4px 0 0; }
+    #aim .c.bl { bottom:-2px; left:-2px;  border-width: 0 0 3px 3px; border-radius: 0 0 0 4px; }
+    #aim .c.br { bottom:-2px; right:-2px; border-width: 0 3px 3px 0; border-radius: 0 0 4px 0; }
+    #scan-line {
+      position: absolute; left: 0; right: 0; height: 2px;
+      background: rgba(99,153,34,0.8);
+      animation: scanmove 2s ease-in-out infinite;
+    }
+    @keyframes scanmove { 0%,100% { top: 20%; } 50% { top: 78%; } }
+    #camera-hint { position: absolute; bottom: 12px; color: rgba(255,255,255,0.4); font-size: 12px; }
+    #logout-btn {
+      position: absolute; top: 8px; right: 12px;
+      background: transparent; border: none; color: #444; font-size: 12px; cursor: pointer;
+    }
+    canvas { display: none; }
+    #result-panel {
+      flex-shrink: 0; padding: 16px; min-height: 165px;
+      display: flex; flex-direction: column; justify-content: center;
+      transition: background 0.3s;
+    }
+    #result-panel.idle    { background: #111; }
+    #result-panel.valid   { background: #27500a; }
+    #result-panel.warning { background: #3a2500; }
+    #result-panel.invalid { background: #501313; }
+    .result-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .result-icon {
+      width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 17px; font-weight: 700;
+    }
+    .valid   .result-icon { background: #639922; color: #fff; }
+    .warning .result-icon { background: #b45309; color: #fff; }
+    .invalid .result-icon { background: #a32d2d; color: #fff; }
+    .idle    .result-icon { background: #222; color: #555; }
+    .result-title { font-size: 17px; font-weight: 600; }
+    .valid   .result-title { color: #C0DD97; }
+    .warning .result-title { color: #FCD34D; }
+    .invalid .result-title { color: #F7C1C1; }
+    .idle    .result-title { color: #444; }
+    .result-card { background: rgba(0,0,0,0.25); border-radius: 10px; padding: 12px; display: none; }
+    .result-card.show { display: block; }
+    #result-name  { font-size: 15px; font-weight: 500; color: #fff; margin-bottom: 3px; }
+    #result-email { font-size: 12px; color: rgba(255,255,255,0.55); margin-bottom: 8px; }
+    .result-badges { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    #result-type-badge { font-size: 11px; padding: 3px 8px; border-radius: 4px; font-weight: 500; }
+    .valid   #result-type-badge { background: #3B6D11; color: #C0DD97; }
+    .warning #result-type-badge { background: #78350f; color: #FCD34D; }
+    .invalid #result-type-badge { background: #791F1F; color: #F7C1C1; }
+    #result-event { font-size: 11px; color: rgba(255,255,255,0.4); }
+    #result-msg   { font-size: 12px; color: rgba(255,255,255,0.5); margin-top: 8px; }
+    #result-hint  { font-size: 11px; text-align: center; margin-top: 10px; color: rgba(255,255,255,0.2); }
+  </style>
+</head>
+<body>
+
+<div id="login-screen">
+  <h1>Event Scanner</h1>
+  <p>Войдите чтобы начать сканирование</p>
+  <div class="form-group">
+    <label>API адрес</label>
+    <input type="text" id="api-url" value="http://localhost:8080">
+  </div>
+  <div class="form-group">
+    <label>ID мероприятия</label>
+    <input type="text" id="event-id" placeholder="UUID мероприятия">
+  </div>
+  <div class="form-group">
+    <label>Токен сканера</label>
+    <input type="text" id="scanner-token" placeholder="Bearer токен из админки">
+  </div>
+  <button class="btn-login" onclick="login()">Войти и начать сканирование</button>
+  <p id="login-error"></p>
+</div>
+
+<div id="scanner-screen">
+  <div id="top-bar">
+    <div>
+      <div id="event-name">Мероприятие</div>
+      <div id="scan-count">Отсканировано: 0</div>
+    </div>
+    <div id="status-dot"></div>
+  </div>
+  <div id="camera-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <div id="aim">
+      <div class="c tl"></div><div class="c tr"></div>
+      <div class="c bl"></div><div class="c br"></div>
+      <div id="scan-line"></div>
+    </div>
+    <div id="camera-hint">Наведите камеру на QR код билета</div>
+    <button id="logout-btn" onclick="logout()">Выйти</button>
+  </div>
+  <canvas id="canvas"></canvas>
+  <div id="result-panel" class="idle">
+    <div class="result-header">
+      <div class="result-icon" id="result-icon">?</div>
+      <div class="result-title" id="result-title">Ожидание сканирования...</div>
+    </div>
+    <div class="result-card" id="result-card">
+      <div id="result-name"></div>
+      <div id="result-email"></div>
+      <div class="result-badges">
+        <span id="result-type-badge"></span>
+        <span id="result-event"></span>
+      </div>
+      <div id="result-msg"></div>
+    </div>
+    <div id="result-hint"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script>
+let apiUrl='', eventId='', token='';
+let scanCount=0, scanning=true, stream=null, animFrame=null;
+let scannedCache={}, resultTimer=null;
+
+async function login() {
+  apiUrl  = document.getElementById('api-url').value.trim().replace(/\/$/,'');
+  eventId = document.getElementById('event-id').value.trim();
+  token   = document.getElementById('scanner-token').value.trim();
+  if (!eventId || !token) { document.getElementById('login-error').textContent='Заполните все поля'; return; }
+  try {
+    const r = await fetch(`${apiUrl}/health`);
+    if (!r.ok) throw new Error();
+  } catch { document.getElementById('login-error').textContent='Не могу подключиться к серверу'; return; }
+  document.getElementById('login-screen').style.display='none';
+  document.getElementById('scanner-screen').style.display='flex';
+  document.getElementById('event-name').textContent=`ID: ${eventId.slice(0,8)}...`;
+  startCamera();
+}
+
+async function startCamera() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode:'environment', width:{ideal:1280} } });
+    const v = document.getElementById('video');
+    v.srcObject = stream;
+    v.addEventListener('loadedmetadata', () => { v.play(); scanLoop(); });
+  } catch { document.getElementById('camera-hint').textContent='Нет доступа к камере. Разреши в браузере.'; }
+}
+
+function scanLoop() {
+  const v=document.getElementById('video'), c=document.getElementById('canvas'), ctx=c.getContext('2d');
+  function tick() {
+    if (!scanning || v.readyState !== v.HAVE_ENOUGH_DATA) { animFrame=requestAnimationFrame(tick); return; }
+    c.width=v.videoWidth; c.height=v.videoHeight;
+    ctx.drawImage(v,0,0,c.width,c.height);
+    const img=ctx.getImageData(0,0,c.width,c.height);
+    const code=jsQR(img.data,img.width,img.height,{inversionAttempts:'dontInvert'});
+    if (code) { scanning=false; handleQR(code.data); }
+    animFrame=requestAnimationFrame(tick);
+  }
+  animFrame=requestAnimationFrame(tick);
+}
+
+async function handleQR(token_data) {
+  if (scannedCache[token_data]) { showResult('warning','!','Уже отсканирован','','','','','Этот билет уже проверен на этом устройстве'); return; }
+  try {
+    const res = await fetch(`${apiUrl}/api/scan`, {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${token}`},
+      body: JSON.stringify({token:token_data, event_id:eventId, scanner_user_id:'scanner-pwa'})
+    });
+    const d = await res.json();
+    if (d.result==='valid') {
+      scannedCache[token_data]=Date.now(); scanCount++;
+      document.getElementById('scan-count').textContent=`Отсканировано: ${scanCount}`;
+      showResult('valid','✓','Вход разрешён',d.holder_name,d.holder_email,typeLabel(d.ticket_type),eventId.slice(0,8)+'...','');
+    } else if (d.result==='already_scanned') {
+      showResult('warning','!','Уже отсканирован',d.holder_name,d.holder_email,'','','Билет был использован ранее');
+    } else if (d.result==='invalid_signature') {
+      showResult('invalid','✕','Недействителен','','','','','Поддельный или повреждённый QR код');
+    } else if (d.result==='wrong_event') {
+      showResult('invalid','✕','Другое мероприятие','','','','','Билет предназначен для другого события');
+    } else if (d.result==='cancelled') {
+      showResult('invalid','✕','Аннулирован','','','','','Билет был отменён');
+    } else {
+      showResult('invalid','✕','Ошибка','','','','',d.message||'Неизвестная ошибка');
+    }
+  } catch { showResult('warning','?','Нет связи','','','','','Сервер недоступен'); }
+}
+
+function showResult(type,icon,title,name,email,ticketType,event,msg) {
+  const panel=document.getElementById('result-panel');
+  const card=document.getElementById('result-card');
+  panel.className=type;
+  document.getElementById('result-icon').textContent=icon;
+  document.getElementById('result-title').textContent=title;
+  document.getElementById('result-name').textContent=name||'';
+  document.getElementById('result-email').textContent=email||'';
+  document.getElementById('result-type-badge').textContent=ticketType||'';
+  document.getElementById('result-event').textContent=event||'';
+  document.getElementById('result-msg').textContent=msg||'';
+  document.getElementById('result-hint').textContent='Наведите камеру для следующего сканирования';
+  card.classList.toggle('show',!!(name||msg));
+  if (resultTimer) clearTimeout(resultTimer);
+  resultTimer=setTimeout(()=>{ scanning=true; },2500);
+}
+
+function typeLabel(t) { return {general:'Обычный',vip:'VIP',staff:'Персонал'}[t]||t; }
+
+function logout() {
+  if (stream) stream.getTracks().forEach(t=>t.stop());
+  if (animFrame) cancelAnimationFrame(animFrame);
+  document.getElementById('scanner-screen').style.display='none';
+  document.getElementById('login-screen').style.display='flex';
+  scanning=true; scanCount=0; scannedCache={};
+}
+</script>
+</body>
+</html>

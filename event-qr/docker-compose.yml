@@ -1,0 +1,185 @@
+version: "3.9"
+
+# ==================================================
+# Event QR Platform — docker-compose
+# Запуск: docker compose up --build
+# ==================================================
+
+services:
+
+  # ------------------------------------------------
+  # ИНФРАСТРУКТУРА
+  # ------------------------------------------------
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: eqr-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: eventqr
+      POSTGRES_USER: eventqr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/migrations:/docker-entrypoint-initdb.d   # авто-миграции при первом запуске
+    ports:
+      - "5432:5432"   # только для локальной разработки, на проде убрать
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eventqr"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  #redis:
+  #  image: redis:7-alpine
+  #  container_name: eqr-redis
+  #  restart: unless-stopped
+  #  command: redis-server --appendonly yes   # persistence включён
+  #  volumes:
+  #    - redis_data:/data
+  #  ports:
+  #   - "6379:6379"   # только для локальной разработки
+  #healthcheck:
+  #    test: ["CMD", "redis-cli", "ping"]
+  #    interval: 5s
+  #    timeout: 3s
+  #    retries: 5
+
+  # ------------------------------------------------
+  # GO СЕРВИСЫ
+  # ------------------------------------------------
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: eqr-gateway
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      JWT_SECRET: ${JWT_SECRET:-changeme_in_production}
+      TICKET_SVC_URL: http://ticket-svc:8081
+      ADMIN_SVC_URL: http://event-admin:8000
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ticket-svc:
+    build:
+      context: ./ticket-svc
+      dockerfile: Dockerfile
+    container_name: eqr-ticket-svc
+    restart: unless-stopped
+    environment:
+      PORT: "8081"
+      DATABASE_URL: postgres://eventqr:${POSTGRES_PASSWORD:-secret}@postgres:5432/eventqr?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      QR_SECRET: ${QR_SECRET:-changeme_qr_secret}   # HMAC ключ подписи QR
+      JWT_SECRET: ${JWT_SECRET:-changeme_in_production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notif-svc:
+    build:
+      context: ./notif-svc
+      dockerfile: Dockerfile
+    container_name: eqr-notif-svc
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASS: ${SMTP_PASS}
+      FROM_EMAIL: ${FROM_EMAIL:-noreply@eventqr.com}
+      PDF_DIR: /data/pdfs
+    volumes:
+      - pdf_files:/data/pdfs   # shared volume с pdf-svc
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ------------------------------------------------
+  # PYTHON СЕРВИСЫ
+  # ------------------------------------------------
+
+  event-admin:
+    build:
+      context: ./event-admin
+      dockerfile: Dockerfile
+    container_name: eqr-admin
+    restart: unless-stopped
+    environment:
+      DEBUG: ${DEBUG:-0}
+      SECRET_KEY: ${DJANGO_SECRET_KEY:-changeme_django_secret}
+      DATABASE_URL: postgres://eventqr:${POSTGRES_PASSWORD:-secret}@postgres:5432/eventqr?sslmode=disable
+      REDIS_URL: redis://redis:6379
+      ALLOWED_HOSTS: "localhost,127.0.0.1,${DOMAIN:-localhost}"
+    volumes:
+      - static_files:/app/staticfiles
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pdf-svc:
+    build:
+      context: ./pdf-svc
+      dockerfile: Dockerfile
+    container_name: eqr-pdf-svc
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379
+      PDF_OUTPUT_DIR: /data/pdfs
+    volumes:
+      - pdf_files:/data/pdfs   # shared volume с notif-svc
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # ------------------------------------------------
+  # NGINX — единая точка входа
+  # ------------------------------------------------
+
+  nginx:
+    image: nginx:alpine
+    container_name: eqr-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - static_files:/var/www/static:ro
+      - ./scanner-pwa/dist:/var/www/scanner:ro   # PWA раздаётся nginx
+      - certbot_certs:/etc/letsencrypt:ro
+    depends_on:
+      - api-gateway
+      - event-admin
+
+  # ------------------------------------------------
+  # CERTBOT — SSL сертификаты (Let's Encrypt)
+  # ------------------------------------------------
+
+  certbot:
+    image: certbot/certbot
+    container_name: eqr-certbot
+    volumes:
+      - certbot_certs:/etc/letsencrypt
+    profiles:
+      - ssl   # запускается только: docker compose --profile ssl run certbot
+    command: >
+      certonly --webroot --webroot-path=/var/www/certbot
+      -d ${DOMAIN} --email ${SSL_EMAIL} --agree-tos --no-eff-email
+
+# ------------------------------------------------
+# VOLUMES
+# ------------------------------------------------
+volumes:
+  postgres_data:
+  redis_data:
+  pdf_files:
+  static_files:
+  certbot_certs:
